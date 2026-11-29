@@ -1,0 +1,19 @@
+# 動作確認用に置いた動画・写真（アプリ本体ではない。GitHub は 100MB 超のファイルを受け付けない）
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.m4v
+*.webm
+*.mkv
+*.avi
+*.jpg
+*.JPG
+*.jpeg
+*.heic
+*.HEIC
+
+# Dropbox の競合コピー・作業用
+*競合*
+*conflicted copy*
+.claude/settings.local.json
