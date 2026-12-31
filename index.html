@@ -45,6 +45,17 @@
   .btn-accent { background: var(--accent); border-color: transparent; color: #fff; }
   .btn-accent:active { background: var(--accent2); }
   .btn-danger { border-color: #ff4a4a44; color: #ff6b6b; }
+  /* 長押しで動くボタン：押している間、左から赤く塗られる（時間は JS の HOLD_MS） */
+  .hold-btn {
+    position: relative; overflow: hidden; z-index: 0;
+    -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+  }
+  .hold-btn::before {
+    content: ''; position: absolute; inset: 0; z-index: -1;
+    background: #d93636; transform: scaleX(0); transform-origin: left;
+  }
+  .hold-btn.holding::before { transform: scaleX(1); transition: transform var(--hold-ms) linear; }
+  .hold-btn.held { color: #fff; }
   .main { display: flex; flex: 1; overflow: hidden; }
   .sidebar {
     width: 350px; flex-shrink: 0; order: 2; /* 一覧は画面右側。サムネ270px＋余白 */
@@ -284,7 +295,7 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       動画を追加
     </button>
-    <button class="btn btn-danger" id="clearBtn">全削除</button>
+    <button class="btn btn-danger hold-btn" id="clearBtn">全削除</button>
     <input type="file" id="fileInput" accept="video/mp4,video/quicktime,video/x-m4v,video/avi,video/webm,video/x-matroska" multiple>
   </div>
 </div>
@@ -592,6 +603,44 @@ function updatePlayIcon(paused) {
 
 // 隣接動画プリロードは現在未使用
 
+// ===== 長押しボタン（削除の誤操作防止） =====
+const HOLD_MS = 800;
+document.documentElement.style.setProperty('--hold-ms', HOLD_MS + 'ms');
+
+/** HOLD_MS 以上押してから指を離すと action を実行。途中で離す・指がボタンから外れる・スクロールすると取り消し */
+function onHold(btn, action) {
+  let timer = null, pointerId = null;
+  const reset = () => {
+    clearTimeout(timer);
+    pointerId = null;
+    btn.classList.remove('holding', 'held');
+  };
+  btn.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    reset();
+    pointerId = e.pointerId;
+    btn.classList.add('holding');
+    timer = setTimeout(() => btn.classList.add('held'), HOLD_MS);
+  });
+  btn.addEventListener('pointermove', e => {
+    if (e.pointerId !== pointerId) return;
+    const r = btn.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) reset();
+  });
+  // 実行は指を離したとき。押したまま確認画面を出すと、指を離したことがボタンに届かないおそれがあるため
+  btn.addEventListener('pointerup', e => {
+    if (e.pointerId !== pointerId) return;
+    const held = btn.classList.contains('held');
+    reset();
+    if (held) setTimeout(action, 0);
+    else showToast('削除するにはボタンを長押ししてください');
+  });
+  btn.addEventListener('pointercancel', reset);
+  btn.addEventListener('pointerleave', reset);
+  btn.addEventListener('contextmenu', e => e.preventDefault());
+  btn.addEventListener('click', e => e.stopPropagation()); // 一覧の行のタップ（再生）にしない
+}
+
 function renderList() {
   const list = document.getElementById('videoList');
   document.getElementById('videoCount').textContent = videos.length + '本';
@@ -608,7 +657,7 @@ function renderList() {
       </div>
       <div class="video-meta">
         <div class="video-dur" id="dur-${i}">${v.dur || ''}</div>
-        <button class="video-del" data-del="${i}" aria-label="この動画を削除">削除</button>
+        <button class="video-del hold-btn" data-del="${i}" aria-label="この動画を削除（長押し）">削除</button>
       </div>
     </div>
   `).join('');
@@ -617,10 +666,7 @@ function renderList() {
     el.addEventListener('click', () => playVideo(parseInt(el.dataset.idx)));
   });
   list.querySelectorAll('.video-del').forEach(btn => {
-    btn.addEventListener('click', e => {
-      e.stopPropagation(); // 行のタップ（再生）にしない
-      deleteVideoAt(parseInt(btn.dataset.del));
-    });
+    onHold(btn, () => deleteVideoAt(parseInt(btn.dataset.del)));
   });
 }
 
@@ -913,7 +959,7 @@ document.getElementById('fileInput').addEventListener('change', async e => {
   backfillThumbs(); // 追加時に生成失敗したサムネがあれば再生成
 });
 
-document.getElementById('clearBtn').addEventListener('click', async () => {
+onHold(document.getElementById('clearBtn'), async () => {
   if (!videos.length) return;
   if (!confirm('保存済みの動画をすべて削除しますか？')) return;
   stopVideo();
