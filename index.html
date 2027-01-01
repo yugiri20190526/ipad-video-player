@@ -645,7 +645,7 @@ function onHold(btn, action) {
 // ===== 再生回数 =====
 // 動画ID → 回数。動画本体（IndexedDB）を書き直さずに済むよう localStorage に分けて保存する
 const PLAYS_KEY = 'videoPlayer.playCounts';
-const PLAY_COUNT_SEC = 3; // 実際にこの秒数を再生したら1回と数える（短い動画は長さの半分）
+const PLAY_COUNT_SEC = 5; // 実際にこの秒数を再生したら1回と数える（10秒より短い動画は長さの半分）。ipad-video-player-v2 と同じ条件
 let playCounts = {};
 try { playCounts = JSON.parse(localStorage.getItem(PLAYS_KEY)) || {}; } catch (e) {}
 let playTrack = { src: null, last: 0, played: 0, counted: false }; // いま再生中の1回分の計測状態
@@ -800,7 +800,9 @@ videoEl.addEventListener('play', () => updatePlayIcon(false));
 videoEl.addEventListener('pause', () => updatePlayIcon(true));
 
 seekBar.addEventListener('input', () => {
-  if (videoEl.duration) videoEl.currentTime = (seekBar.value / 100) * videoEl.duration;
+  if (!videoEl.duration) return;
+  videoEl.currentTime = (seekBar.value / 100) * videoEl.duration;
+  playTrack.last = videoEl.currentTime; // 手で先頭に戻しただけでは、次の1回として数え直さない
 });
 
 // 動画を読み込んでいるか。videoEl.src は '' を入れてもページのURLを返すので判定に使えない
