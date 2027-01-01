@@ -92,6 +92,7 @@
   .video-meta { flex: 1; min-width: 0; }
   .video-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .video-dur { font-size: 11px; color: var(--text2); margin-top: 2px; }
+  .video-plays { font-size: 12px; color: var(--text); margin-top: 4px; white-space: nowrap; }
   .video-del {
     /* サムネ270pxの右は約46pxしかないので、折り返さない幅に詰める */
     margin-top: 8px; padding: 6px 5px; white-space: nowrap;
@@ -641,6 +642,39 @@ function onHold(btn, action) {
   btn.addEventListener('click', e => e.stopPropagation()); // 一覧の行のタップ（再生）にしない
 }
 
+// ===== 再生回数 =====
+// 動画ID → 回数。動画本体（IndexedDB）を書き直さずに済むよう localStorage に分けて保存する
+const PLAYS_KEY = 'videoPlayer.playCounts';
+const PLAY_COUNT_SEC = 5; // 実際にこの秒数を再生したら1回と数える（10秒より短い動画は長さの半分）。ipad-video-player-v2 と同じ条件
+let playCounts = {};
+try { playCounts = JSON.parse(localStorage.getItem(PLAYS_KEY)) || {}; } catch (e) {}
+let playTrack = { src: null, last: 0, played: 0, counted: false }; // いま再生中の1回分の計測状態
+
+function savePlayCounts() {
+  try { localStorage.setItem(PLAYS_KEY, JSON.stringify(playCounts)); } catch (e) {}
+}
+
+/** timeupdate ごとに実際の再生時間を積算し、規定の秒数に達したら1回だけ数える */
+function trackPlay() {
+  const t = videoEl.currentTime, dur = videoEl.duration, v = videos[currentIdx];
+  if (!v || !videoEl._objectURL || !dur) return;
+  if (playTrack.src !== videoEl._objectURL) {
+    playTrack = { src: videoEl._objectURL, last: t, played: 0, counted: false }; // 別の動画・開き直し
+  } else if (t < 1.5 && t < playTrack.last && playTrack.last > dur - 1.5) {
+    // 終わりから先頭に戻った（リピート／最後まで見てもう一度再生）→ 次の1回
+    playTrack = { src: playTrack.src, last: 0, played: 0, counted: false };
+  }
+  const d = t - playTrack.last;
+  if (d > 0 && d < 2) playTrack.played += d; // シークで飛んだ分は含めない
+  playTrack.last = t;
+  if (playTrack.counted || playTrack.played < Math.min(PLAY_COUNT_SEC, dur / 2)) return;
+  playTrack.counted = true;
+  playCounts[v.id] = (playCounts[v.id] || 0) + 1;
+  savePlayCounts();
+  const el = document.getElementById('plays-' + currentIdx);
+  if (el) el.textContent = playCounts[v.id] + '回';
+}
+
 function renderList() {
   const list = document.getElementById('videoList');
   document.getElementById('videoCount').textContent = videos.length + '本';
@@ -657,6 +691,7 @@ function renderList() {
       </div>
       <div class="video-meta">
         <div class="video-dur" id="dur-${i}">${v.dur || ''}</div>
+        <div class="video-plays" id="plays-${i}">${playCounts[v.id] || 0}回</div>
         <button class="video-del hold-btn" data-del="${i}" aria-label="この動画を削除（長押し）">削除</button>
       </div>
     </div>
@@ -677,6 +712,7 @@ async function deleteVideoAt(idx) {
   const curId = currentIdx >= 0 && videos[currentIdx] ? videos[currentIdx].id : null;
   if (!(await deleteVideoRecord(v.id))) { showToast('削除できませんでした'); return; }
   if (curId === v.id) stopVideo();           // 再生中の動画を消したら停止
+  delete playCounts[v.id]; savePlayCounts();
   videos.splice(idx, 1);                     // 同じ配列を詰める（裏のサムネ再生成が参照しているため）
   currentIdx = curId != null && curId !== v.id ? videos.findIndex(x => x.id === curId) : -1;
   renderList();
@@ -736,6 +772,7 @@ async function playVideo(idx, startAt = 0, autoplay = true) {
 }
 
 videoEl.addEventListener('timeupdate', () => {
+  trackPlay();
   if (!videoEl.duration) return;
   const pct = (videoEl.currentTime / videoEl.duration) * 100;
   seekBar.value = pct;
@@ -763,7 +800,9 @@ videoEl.addEventListener('play', () => updatePlayIcon(false));
 videoEl.addEventListener('pause', () => updatePlayIcon(true));
 
 seekBar.addEventListener('input', () => {
-  if (videoEl.duration) videoEl.currentTime = (seekBar.value / 100) * videoEl.duration;
+  if (!videoEl.duration) return;
+  videoEl.currentTime = (seekBar.value / 100) * videoEl.duration;
+  playTrack.last = videoEl.currentTime; // 手で先頭に戻しただけでは、次の1回として数え直さない
 });
 
 // 動画を読み込んでいるか。videoEl.src は '' を入れてもページのURLを返すので判定に使えない
@@ -965,6 +1004,7 @@ onHold(document.getElementById('clearBtn'), async () => {
   stopVideo();
   await clearAll();
   videos = [];
+  playCounts = {}; savePlayCounts();
   renderList();
   showToast('すべて削除しました');
 });
@@ -1002,7 +1042,7 @@ if ('serviceWorker' in navigator) {
     // 一時停止中なら、見ていた動画と位置を覚えてから読み込み直し、新版で同じ場所に戻す
     if (videoEl._objectURL && videos[currentIdx]) {
       try {
-        sessionStorage.setItem(RESUME_KEY, JSON.stringify({ id: videos[currentIdx].id, t: videoEl.currentTime }));
+        sessionStorage.setItem(RESUME_KEY, JSON.stringify({ id: videos[currentIdx].id, t: videoEl.currentTime, counted: playTrack.src === videoEl._objectURL && playTrack.counted }));
       } catch (e) {}
     }
     location.reload();
@@ -1021,6 +1061,8 @@ function restoreAfterUpdate() {
   const idx = videos.findIndex(v => v.id === saved.id);
   if (idx < 0) return false;
   playVideo(idx, saved.t || 0, false);
+  // 読み込み直す前に数え終えていたら、続きを再生しても二重に数えない
+  playTrack = { src: videoEl._objectURL, last: saved.t || 0, played: 0, counted: !!saved.counted };
   return true;
 }
 
