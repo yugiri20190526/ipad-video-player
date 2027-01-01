@@ -1,4 +1,4 @@
-const CACHE = 'video-player-20270102-020946';
+const CACHE = 'video-player-20270102-023315';
 const ASSETS = [
   '/ipad-video-player/',
   '/ipad-video-player/index.html',
