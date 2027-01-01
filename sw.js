@@ -4,7 +4,9 @@ const ASSETS = [
   '/ipad-video-player/index.html',
   '/ipad-video-player/manifest.json',
   '/ipad-video-player/icon-192.png',
-  '/ipad-video-player/icon-512.png'
+  '/ipad-video-player/icon-512.png',
+  '/ipad-video-player/icon-maskable-512.png',
+  '/ipad-video-player/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', e => {
